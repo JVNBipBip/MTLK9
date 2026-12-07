@@ -4,11 +4,14 @@ import { logger } from "firebase-functions"
 import { defineSecret, defineString } from "firebase-functions/params"
 import { initializeApp, getApps } from "firebase-admin/app"
 import { getFirestore, Timestamp } from "firebase-admin/firestore"
+import { createHash, timingSafeEqual } from "crypto"
 
 const squareAppId = defineSecret("SQUARE_APPLICATION_ID")
 const squareAppSecret = defineSecret("SQUARE_APPLICATION_SECRET")
 const sandboxSquareAppId = defineSecret("SANDBOX_SQUARE_APPLICATION_ID")
 const sandboxSquareAppSecret = defineSecret("SANDBOX_SQUARE_APPLICATION_SECRET")
+/** Shared with the two Next apps (SQUARE_OAUTH_REFRESH_SECRET); gates squareOAuthRefresh. */
+const squareRefreshSecret = defineSecret("SQUARE_OAUTH_REFRESH_SECRET")
 const squareOAuthCallbackUrl = defineString("SQUARE_OAUTH_CALLBACK_URL")
 const squareOAuthDefaultRedirect = defineString("SQUARE_OAUTH_DEFAULT_REDIRECT", {
   default: "http://localhost:3001/sync",
@@ -470,15 +473,34 @@ async function recordRefreshFailure(doc: TokenDoc, error: string) {
 }
 
 /** Refresh Square OAuth access token using stored refresh_token. Call when access token is expired. */
+/** Constant-time compare; hashing first makes the lengths equal. */
+function refreshSecretMatches(provided: string | undefined, expected: string): boolean {
+  if (!provided || !expected) return false
+  const digest = (s: string) => createHash("sha256").update(s).digest()
+  return timingSafeEqual(digest(provided), digest(expected))
+}
+
 export const squareOAuthRefresh = onRequest(
   {
     cors: false,
-    secrets: [squareAppId, squareAppSecret, sandboxSquareAppId, sandboxSquareAppSecret],
+    secrets: [squareAppId, squareAppSecret, sandboxSquareAppId, sandboxSquareAppSecret, squareRefreshSecret],
     minInstances: 0,
   },
   async (req, res) => {
-    if (req.method !== "POST" && req.method !== "GET") {
+    if (req.method !== "POST") {
       res.status(405).json({ ok: false, error: "Method not allowed" })
+      return
+    }
+    const expected = squareRefreshSecret.value()?.trim()
+    if (!expected) {
+      // Fail closed: never run unauthenticated because the secret went missing.
+      logger.error("squareOAuthRefresh: SQUARE_OAUTH_REFRESH_SECRET is not set")
+      res.status(500).json({ ok: false, error: "Refresh is not configured" })
+      return
+    }
+    if (!refreshSecretMatches(req.header("x-square-refresh-secret"), expected)) {
+      logger.warn("squareOAuthRefresh: rejected request without a valid secret")
+      res.status(401).json({ ok: false, error: "Unauthorized" })
       return
     }
 
