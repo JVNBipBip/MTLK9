@@ -22,7 +22,12 @@ async function tryRefreshOAuthToken(): Promise<boolean> {
   const url = process.env.SQUARE_OAUTH_REFRESH_URL?.trim()
   if (!url) return false
   try {
-    const res = await fetch(url, { method: "POST", cache: "no-store" })
+    const secret = process.env.SQUARE_OAUTH_REFRESH_SECRET?.trim()
+    const res = await fetch(url, {
+      method: "POST",
+      cache: "no-store",
+      headers: secret ? { "x-square-refresh-secret": secret } : undefined,
+    })
     if (res.ok) return true
   } catch {
     /* ignore */
