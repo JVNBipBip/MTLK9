@@ -349,11 +349,13 @@ test("matches a payment webhook to its order, records repeat vs new credits and 
 });
 test("persists an optional unpaid itinerary without creating bookings or allowing an out-of-window wishlist",async()=>{
   checkoutMock();
-  jest.spyOn(Date,"now").mockReturnValue(Date.parse("2026-11-03T16:00:00Z"));
+  // Fake the whole clock, not just Date.now: the pass is stamped with `new Date()`,
+  // and a retry derives "today" from that stamp.
+  jest.useFakeTimers({now:Date.parse("2026-11-03T16:00:00Z"),doNotFake:["nextTick","setImmediate","queueMicrotask"]});
   try{
     const result=await createDaycareCheckout(account,{...input,visits:5,plannedDates:["2026-11-10","2026-11-09"]});
     expect(memory.data.get("daycare_passes/"+result.id)).toMatchObject({plannedDates:["2026-11-09","2026-11-10"],allocations:{},status:"pending"});
     expect([...memory.data.keys()].some(k=>k.startsWith("daycare_days/"))).toBe(false);
     await expect(createDaycareCheckout(account,{...input,visits:5,plannedDates:["2026-11-09","2026-12-07"]})).rejects.toThrow("bundle_window");
-  }finally{jest.restoreAllMocks();}
+  }finally{jest.useRealTimers();jest.restoreAllMocks();}
 });
